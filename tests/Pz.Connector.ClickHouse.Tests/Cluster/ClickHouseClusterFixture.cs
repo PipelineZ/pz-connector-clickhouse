@@ -36,7 +36,7 @@ public sealed class ClickHouseClusterFixture : IAsyncLifetime
 
         _keeper = new ContainerBuilder("clickhouse/clickhouse-keeper:25.8")
             .WithNetwork(_network).WithNetworkAliases("keeper")
-            .WithResourceMapping(Encoding.UTF8.GetBytes(KeeperXml), "/etc/clickhouse-keeper/keeper_config.xml")
+            .WithResourceMapping(Encoding.UTF8.GetBytes(KeeperXml), FilePath.Of("/etc/clickhouse-keeper/keeper_config.xml"))
             .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(9181))
             .Build();
         await _keeper.StartAsync().ConfigureAwait(false);
@@ -48,7 +48,7 @@ public sealed class ClickHouseClusterFixture : IAsyncLifetime
                 .WithNetwork(_network).WithNetworkAliases(Nodes[i])
                 .WithEnvironment("CLICKHOUSE_USER", User).WithEnvironment("CLICKHOUSE_PASSWORD", Password)
                 .WithEnvironment("CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT", "1")
-                .WithResourceMapping(Encoding.UTF8.GetBytes(ServerXml(shard, Nodes[i])), "/etc/clickhouse-server/config.d/pz-cluster.xml")
+                .WithResourceMapping(Encoding.UTF8.GetBytes(ServerXml(shard, Nodes[i])), FilePath.Of("/etc/clickhouse-server/config.d/pz-cluster.xml"))
                 .WithPortBinding(8123, true)
                 .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(8123).ForPath("/ping")))
                 .Build();

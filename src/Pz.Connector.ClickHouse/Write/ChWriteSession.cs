@@ -12,7 +12,7 @@ namespace Pz.Connector.ClickHouse;
 internal sealed class ChWriteSession(
     ChHttpClient client, TimeProvider time, ILogger logger, OutputSpec spec, ChWriteConfig output, ChWriteTarget target,
     ChTableRef staging, string tag, IReadOnlyList<string> columns, IReadOnlyList<(string Name, string Type)> targetColumns,
-    ChMergePlan? merge, string context) : ISinkWriteSession
+    ChMergePlan? merge, string context, IReadOnlyList<(string Name, string Type)> added) : ISinkWriteSession
 {
     private enum State { Open, Committed, Aborted, Disposed }
 
@@ -65,6 +65,7 @@ internal sealed class ChWriteSession(
             {
                 case "append":
                     await EnsureTargetAsync(replacing: false, ct).ConfigureAwait(false);
+                    await EvolveAsync(ct).ConfigureAwait(false);
                     await RunAsync(ChDdl.InsertSelect(target.Target, columns, staging, null, null), "appending", ct, Distributed(), reportRows: true).ConfigureAwait(false);
                     break;
                 case "replace":
@@ -136,16 +137,19 @@ internal sealed class ChWriteSession(
             _transient.Add(shadowLocal);
             _transient.Add(front);
             await RunAsync(ChDdl.CreateLike(shadowLocal, local.Ref, Ddl, ChDdl.ShadowEngine(local, tag)), "creating the shadow table", ct).ConfigureAwait(false);
+            await AddColumnsAsync(shadowLocal, ct).ConfigureAwait(false);
             await RunAsync(ChDdl.CreateDistributed(front, shadowLocal, Ddl, target.Existing.DistributedCluster!, target.Existing.ShardingKey),
                 "creating the shadow front", ct).ConfigureAwait(false);
             await RunAsync(ChDdl.InsertSelect(front, columns, staging, null, null), "loading the shadow table", ct, Distributed(force: true), reportRows: true).ConfigureAwait(false);
             await RunAsync(ChDdl.Exchange(local.Ref, shadowLocal, Ddl), "swapping the tables", ct).ConfigureAwait(false);
+            await AddColumnsAsync(target.Target, ct).ConfigureAwait(false);
             return;
         }
 
         var shadow = target.Target.WithTable($"{target.Target.Table}__pz_new_{tag}");
         _transient.Add(shadow);
         await RunAsync(ChDdl.CreateLike(shadow, target.Target, Ddl, ChDdl.ShadowEngine(target.Existing, tag)), "creating the shadow table", ct).ConfigureAwait(false);
+        await AddColumnsAsync(shadow, ct).ConfigureAwait(false);
         await RunAsync(ChDdl.InsertSelect(shadow, columns, staging, null, null), "loading the shadow table", ct, reportRows: true).ConfigureAwait(false);
         await RunAsync(ChDdl.Exchange(target.Target, shadow, Ddl), "swapping the tables", ct).ConfigureAwait(false);
     }
@@ -162,7 +166,12 @@ internal sealed class ChWriteSession(
         {
             await RunAsync(Create(target.Target, replacing: replacing && output.Engine is null), "creating the target", ct).ConfigureAwait(false);
         }
-        else if (!replacing)
+        else
+        {
+            await EvolveAsync(ct).ConfigureAwait(false);
+        }
+
+        if (!created && !replacing)
         {
             await RunAsync(ChDdl.DeleteKeys(target.DdlTable, Ddl, spec.Keys, staging), "deleting the merged keys", ct,
                 new() { ["lightweight_deletes_sync"] = "2", ["allow_nondeterministic_mutations"] = "1" }).ConfigureAwait(false);
@@ -177,6 +186,28 @@ internal sealed class ChWriteSession(
         if (target.Existing is null)
         {
             await RunAsync(Create(target.Target, replacing), "creating the target", ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The table that holds the data first: a Distributed table ahead of its local one would send
+    /// rows with a column the local table does not have.</summary>
+    private async Task EvolveAsync(CancellationToken ct)
+    {
+        if (target.Local is { } local)
+        {
+            await AddColumnsAsync(local.Ref, ct).ConfigureAwait(false);
+        }
+
+        await AddColumnsAsync(target.Target, ct).ConfigureAwait(false);
+    }
+
+    private async Task AddColumnsAsync(ChTableRef table, CancellationToken ct)
+    {
+        if (added.Count > 0)
+        {
+            // The next statement may reach another node, so wait for every replica.
+            await RunAsync(ChDdl.AddColumns(table, Ddl, added), $"adding {string.Join(", ", added.Select(c => $"'{c.Name}'"))} to {table.Display}", ct,
+                Ddl.Replicated ? new() { ["alter_sync"] = "2" } : null).ConfigureAwait(false);
         }
     }
 

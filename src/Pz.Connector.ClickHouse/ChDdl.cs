@@ -68,6 +68,11 @@ internal static partial class ChDdl
         $"CREATE TABLE {front.Quoted}{ctx.OnCluster} AS {local.Quoted} ENGINE = Distributed({ChSql.Literal(cluster)}, {ChSql.Literal(local.Database)}, {ChSql.Literal(local.Table)}"
         + (shardingKey is null ? ")" : $", {shardingKey})");
 
+    /// <summary><c>IF NOT EXISTS</c> because a cluster's local and Distributed tables may differ, and because
+    /// a commit retried after a lost reply must find its own columns there.</summary>
+    public static string AddColumns(ChTableRef table, ChDdlContext ctx, IReadOnlyList<(string Name, string Type)> columns) =>
+        $"ALTER TABLE {table.Quoted}{ctx.OnCluster} {string.Join(", ", columns.Select(c => $"ADD COLUMN IF NOT EXISTS {ChSql.Quote(c.Name)} {c.Type}"))}";
+
     public static string Exchange(ChTableRef a, ChTableRef b, ChDdlContext ctx) => $"EXCHANGE TABLES {a.Quoted} AND {b.Quoted}{ctx.OnCluster}";
 
     public static string Rename(ChTableRef from, ChTableRef to, ChDdlContext ctx) => $"RENAME TABLE {from.Quoted} TO {to.Quoted}{ctx.OnCluster}";

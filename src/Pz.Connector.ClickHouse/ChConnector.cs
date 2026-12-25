@@ -45,7 +45,7 @@ public sealed class ChConnector : IConnector, ISourceConnector, ISinkConnector, 
         { "type": "object", "required": ["url"], "properties": {
             "url": { "type": "string" },
             "user": { "type": "string" },
-            "password": { "type": "string" },
+            "password": { "type": "string", "writeOnly": true },
             "database": { "type": "string" },
             "cluster": { "type": "string" },
             "tls_ca_file": { "type": "string" },

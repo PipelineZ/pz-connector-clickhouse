@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
 
 namespace Pz.Connector.ClickHouse.Tests;
@@ -58,13 +59,14 @@ public sealed class ClickHouseTlsFixture : IAsyncLifetime
             </clickhouse>
             """;
 
-        const uint ReadableByServer = 0x1A4; // 0644
+        const UnixFileModes ReadableByServer =
+            UnixFileModes.UserRead | UnixFileModes.UserWrite | UnixFileModes.GroupRead | UnixFileModes.OtherRead;
 
         _container = new ContainerBuilder(ClickHouseFixture.Image)
             .WithEnvironment("CLICKHOUSE_USER", ClickHouseFixture.User).WithEnvironment("CLICKHOUSE_PASSWORD", ClickHouseFixture.Password)
-            .WithResourceMapping(Encoding.UTF8.GetBytes(TlsXml), "/etc/clickhouse-server/config.d/pz-tls.xml", ReadableByServer)
-            .WithResourceMapping(Encoding.UTF8.GetBytes(server.ExportCertificatePem()), "/etc/clickhouse-server/certs/server.crt", ReadableByServer)
-            .WithResourceMapping(Encoding.UTF8.GetBytes(serverKey.ExportPkcs8PrivateKeyPem()), "/etc/clickhouse-server/certs/server.key", ReadableByServer)
+            .WithResourceMapping(Encoding.UTF8.GetBytes(TlsXml), FilePath.Of("/etc/clickhouse-server/config.d/pz-tls.xml"), fileMode: ReadableByServer)
+            .WithResourceMapping(Encoding.UTF8.GetBytes(server.ExportCertificatePem()), FilePath.Of("/etc/clickhouse-server/certs/server.crt"), fileMode: ReadableByServer)
+            .WithResourceMapping(Encoding.UTF8.GetBytes(serverKey.ExportPkcs8PrivateKeyPem()), FilePath.Of("/etc/clickhouse-server/certs/server.key"), fileMode: ReadableByServer)
             .WithPortBinding(8443, true)
             .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(8443))
             .Build();

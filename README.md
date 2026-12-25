@@ -80,7 +80,7 @@ entities:
 ### Incremental reads
 
 Watermark and window bounds are bound as typed query parameters, never spliced into the SQL. Supported
-cursor column types: integers, `Decimal`, `Date`, `Date32`, `DateTime`, `DateTime64` and `String`. Any
+cursor column types: integers, `Decimal` up to precision 38, `Date`, `Date32`, `DateTime`, `DateTime64` and `String`. Any
 other type, or a cursor missing from the table, is refused before any data is read (PZCH0202).
 
 **Timestamp bounds are instants.** For `DateTime` and `DateTime64` cursors the bound is compared as an

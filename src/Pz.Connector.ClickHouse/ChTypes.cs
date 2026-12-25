@@ -243,10 +243,16 @@ internal static partial class ChTypes
     }
 
     /// <summary>The type a watermark bound is bound as: the cursor column's own type, unwrapped.
-    /// Null when a bound of that type cannot be a cursor.</summary>
+    /// Null when a bound of that type cannot be a cursor. That includes a decimal too wide for pz: it is
+    /// read as text, and the highest value of a text column is not the highest number.</summary>
     public static string? CursorParameterType(ChType type)
     {
         var t = type.Unwrapped;
+        if (Loadable(t).Name == "String" && t.Name != "String")
+        {
+            return null;
+        }
+
         return Integers.Contains(t.Name) || t.Name.StartsWith("Decimal", StringComparison.Ordinal)
             || t.Name is "Date" or "Date32" or "DateTime" or "DateTime64" or "String"
             ? t.Render()

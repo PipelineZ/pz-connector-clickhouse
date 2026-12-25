@@ -65,6 +65,6 @@ public sealed class ChTypesReadTests
         Assert.Equal(expected, ChTypes.CursorParameterType(ChTypes.Parse(type)));
 
     [Theory]
-    [InlineData("Float64")] [InlineData("UUID")] [InlineData("Array(Int32)")] [InlineData("Bool")] [InlineData("Enum8('a' = 1)")]
+    [InlineData("Float64")] [InlineData("UUID")] [InlineData("Array(Int32)")] [InlineData("Bool")] [InlineData("Enum8('a' = 1)")] [InlineData("Decimal(76, 2)")]
     public void Unsupported_cursor_types_are_null(string type) => Assert.Null(ChTypes.CursorParameterType(ChTypes.Parse(type)));
 }

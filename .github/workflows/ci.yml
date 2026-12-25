@@ -84,7 +84,7 @@ jobs:
           # cache: the restore folded into `publish -r` alone does not pull the RID-specific packs.
           dotnet restore src/Pz.Connector.ClickHouse -r linux-x64
           dotnet publish src/Pz.Connector.ClickHouse -c Release -r linux-x64 --no-restore
-          dotnet pack src/Pz.Connector.ClickHouse -c Release -o packages
+          dotnet pack src/Pz.Connector.ClickHouse -c Release -p:PzRuntimeIdentifiers=linux-x64 -o packages
           VERSION="$(ls packages/Pz.Connector.ClickHouse.*.nupkg | sed -E 's|.*/Pz\.Connector\.ClickHouse\.(.*)\.nupkg|\1|')"
           echo "PKG_VERSION=${VERSION}" >> "$GITHUB_ENV"
           unzip -p "packages/Pz.Connector.ClickHouse.${VERSION}.nupkg" pz.connector.json | tee manifest.json

@@ -116,22 +116,23 @@ internal sealed class ChArrowContent(RecordBatch batch, long? firstSequence) : H
         return false;
     }
 
-    /// <summary>The field with every timestamp zone under a name ClickHouse knows (<see cref="ChTypes.Zone"/>):
-    /// it looks the zone up while reading the stream too, not only in the table's DDL.</summary>
-    private static Field NameZones(Field field) => new(field.Name, field.DataType switch
+    /// <summary>The field as ClickHouse's Arrow reader accepts it. It looks timestamp zones up by name
+    /// (<see cref="ChTypes.Zone"/>), here as in the table's DDL, and it wants map keys declared non-null,
+    /// which pz does not do although a key never is null.</summary>
+    private static Field ForServer(Field field) => new(field.Name, field.DataType switch
     {
         TimestampType { Timezone.Length: > 0 } t => new TimestampType(t.Unit, ChTypes.Zone(t.Timezone)),
-        ListType l => new ListType(NameZones(l.ValueField)),
-        LargeListType l => new LargeListType(NameZones(l.ValueField)),
-        StructType s => new StructType(s.Fields.Select(NameZones).ToList()),
-        MapType m => new MapType(NameZones(m.KeyField), NameZones(m.ValueField), m.KeySorted),
+        ListType l => new ListType(ForServer(l.ValueField)),
+        LargeListType l => new LargeListType(ForServer(l.ValueField)),
+        StructType s => new StructType(s.Fields.Select(ForServer).ToList()),
+        MapType m => new MapType(new Field(m.KeyField.Name, ForServer(m.KeyField).DataType, false), ForServer(m.ValueField), m.KeySorted),
         var other => other,
     }, field.IsNullable, field.Metadata);
 
     private static async Task WriteAsync(Stream stream, RecordBatch b, CancellationToken ct)
     {
-        // Not disposed: it shares the batch's arrays. Only the zone's name differs, never a value.
-        var named = new RecordBatch(new Schema(b.Schema.FieldsList.Select(NameZones), b.Schema.Metadata), b.Arrays, b.Length);
+        // Not disposed: it shares the batch's arrays. Only the schema differs, never a value.
+        var named = new RecordBatch(new Schema(b.Schema.FieldsList.Select(ForServer), b.Schema.Metadata), b.Arrays, b.Length);
         using var writer = new ArrowStreamWriter(stream, named.Schema, leaveOpen: true);
         await writer.WriteRecordBatchAsync(named, ct).ConfigureAwait(false);
         await writer.WriteEndAsync(ct).ConfigureAwait(false);

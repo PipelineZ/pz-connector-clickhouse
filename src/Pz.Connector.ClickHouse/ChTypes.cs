@@ -1,3 +1,4 @@
+using System.Globalization;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 
@@ -90,7 +91,7 @@ internal static partial class ChTypes
             case TimestampType ts:
             {
                 var precision = ts.Unit switch { TimeUnit.Second => 0, TimeUnit.Millisecond => 3, TimeUnit.Microsecond => 6, _ => 9 };
-                return string.IsNullOrEmpty(ts.Timezone) ? $"DateTime64({precision})" : $"DateTime64({precision}, {ChSql.Literal(ts.Timezone)})";
+                return string.IsNullOrEmpty(ts.Timezone) ? $"DateTime64({precision})" : $"DateTime64({precision}, {ChSql.Literal(Zone(ts.Timezone))})";
             }
             case ListType l:
                 return Child(l.ValueField, out error) is { } item ? $"Array({item})" : null;
@@ -129,6 +130,11 @@ internal static partial class ChTypes
         }
     }
 
+    /// <summary>ClickHouse knows zones by name only, and pz labels its timestamps <c>+00:00</c>. The zone is
+    /// just how a column is displayed: an Arrow timestamp with any zone counts from the UTC epoch, so an
+    /// offset becomes UTC without moving the instant.</summary>
+    public static string Zone(string zone) => zone[0] is '+' or '-' || zone == "Z" ? "UTC" : zone;
+
     private static string? Child(Field f, out string? error)
     {
         var inner = Inner(f.DataType, out error);
@@ -151,44 +157,102 @@ internal static partial class ChTypes
             return ReadTreatment.Refuse;
         }
 
-        if (t.Name is "Date" or "Date32")
-        {
-            return ReadTreatment.Cast("toDate32({0})");
-        }
-
-        if (t.Name == "DateTime")
-        {
-            return t.Params.FirstOrDefault()?.Literal is { } tz
-                ? ReadTreatment.Cast($"toDateTime64({{0}}, 0, {tz})")
-                : ReadTreatment.Cast("toDateTime64({0}, 0)");
-        }
-
         if (Stringified.Contains(t.Name))
         {
             return ReadTreatment.Cast("toString({0})");
         }
 
-        if (t.Name is "Array" or "Map" or "Tuple" or "Nested")
+        if (IsContainer(t.Name))
         {
-            var inner = t.TypeArgs.Select(ForRead).ToList();
-            if (inner.Any(i => i.Kind == ReadKind.Refuse))
+            if (Leaves(t).Any(l => IsRefused(l.Name)))
             {
                 return ReadTreatment.Refuse;
             }
 
-            // A cast cannot reach inside a container without rebuilding it element by element, so a
-            // container holding anything that needs one is serialized whole.
-            return inner.Any(i => i.Kind == ReadKind.Cast) ? ReadTreatment.Cast("toString({0})") : ReadTreatment.AsIs;
+            // A container holding dates or values that only exist as text is serialized whole; one that
+            // holds the wrong width of number or timestamp is cast element by element.
+            if (Leaves(t).Any(l => l.Name is "Date" or "Date32" or "DateTime" || Stringified.Contains(l.Name)))
+            {
+                return ReadTreatment.Cast("toString({0})");
+            }
         }
 
-        return ReadTreatment.AsIs;
+        var loadable = Loadable(type);
+        return loadable.Render() == type.Render()
+            ? ReadTreatment.AsIs
+            : ReadTreatment.Cast($"CAST({{0}} AS {loadable.Render().Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal)})");
+    }
+
+    private static bool IsContainer(string name) => name is "Array" or "Map" or "Tuple" or "Nested";
+
+    private static IEnumerable<ChType> Leaves(ChType type)
+    {
+        var t = type.Unwrapped;
+        return IsContainer(t.Name) ? t.TypeArgs.SelectMany(Leaves) : [t];
+    }
+
+    /// <summary>The nearest type whose Arrow form pz can load. pz's type matrix is int32, int64, double,
+    /// decimal128, utf8, boolean, date32, microsecond timestamps, and lists, structs and maps of those; any
+    /// other Arrow type fails the whole read with PZ0501. Every change keeps the value, except that a
+    /// DateTime64 finer than microseconds loses the digits pz has no room for. UInt64 becomes a decimal and
+    /// not Int64 because hashes and ids use its upper half.</summary>
+    private static ChType Loadable(ChType type)
+    {
+        static ChType Of(string name, params string[] literals) => new(name, [.. literals.Select(l => new ChTypeParam(null, l))]);
+
+        ChType inner;
+        switch (type.Name)
+        {
+            case "Int8" or "Int16" or "UInt8" or "UInt16":
+                inner = Of("Int32");
+                break;
+            case "UInt32":
+                inner = Of("Int64");
+                break;
+            case "UInt64":
+                inner = Of("Decimal", "20", "0");
+                break;
+            case "Float32" or "BFloat16":
+                inner = Of("Float64");
+                break;
+            case "FixedString":
+                inner = Of("String");
+                break;
+            case "Decimal" when type.Params.FirstOrDefault()?.Literal is { } precision && int.Parse(precision, CultureInfo.InvariantCulture) > 38:
+                inner = Of("String");
+                break;
+            case "Date":
+                inner = Of("Date32");
+                break;
+            case "DateTime" or "DateTime64":
+                // The zone is DateTime's first parameter and DateTime64's second.
+                var zone = type.Params.LastOrDefault(p => p.Literal?.StartsWith('\'') == true)?.Literal;
+                inner = zone is null ? Of("DateTime64", "6") : Of("DateTime64", "6", zone);
+                break;
+            case "LowCardinality" when type.TypeArgs.FirstOrDefault() is { } value:
+                // A string is already right. LowCardinality of a number or a date is rare,
+                // and casting it to the plain type gives the same values.
+                var plain = Loadable(value);
+                return value.Unwrapped.Name == "String" ? type : plain with { FieldName = type.FieldName };
+            default:
+                inner = type with { Params = [.. type.Params.Select(p => p.Type is { } t ? p with { Type = Loadable(t) } : p)] };
+                break;
+        }
+
+        return inner with { FieldName = type.FieldName };
     }
 
     /// <summary>The type a watermark bound is bound as: the cursor column's own type, unwrapped.
-    /// Null when a bound of that type cannot be a cursor.</summary>
+    /// Null when a bound of that type cannot be a cursor. That includes a decimal too wide for pz: it is
+    /// read as text, and the highest value of a text column is not the highest number.</summary>
     public static string? CursorParameterType(ChType type)
     {
         var t = type.Unwrapped;
+        if (Loadable(t).Name == "String" && t.Name != "String")
+        {
+            return null;
+        }
+
         return Integers.Contains(t.Name) || t.Name.StartsWith("Decimal", StringComparison.Ordinal)
             || t.Name is "Date" or "Date32" or "DateTime" or "DateTime64" or "String"
             ? t.Render()
@@ -416,7 +480,7 @@ internal static partial class ChTypes
         {
             var start = _i;
             SkipQuoted('`');
-            return s[(start + 1)..(_i - 1)].Replace("``", "`", StringComparison.Ordinal);
+            return ChSql.Unquote(s[start.._i]);
         }
 
         private string? ReadIdent()

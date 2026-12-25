@@ -75,7 +75,7 @@ public sealed class ChSourceBehaviorTests
         await _ch.QueryAsync($"INSERT INTO {db}.ev VALUES (1, '2024-05-01 09:00:00'), (2, '2024-05-01 10:00:00'), (3, '2024-05-01 11:00:00'), (4, NULL)");
         await using var source = await OpenAsync(db);
         var spec = Spec("ev") with { WatermarkCursor = "ts", WatermarkValue = "2024-05-01 10:00:00+00" };
-        var ids = (await ReadAll(source, spec)).SelectMany(b => Enumerable.Range(0, b.Length).Select(i => ((UInt64Array)b.Column("id")).GetValue(i))).ToList();
+        var ids = (await ReadAll(source, spec)).SelectMany(b => Enumerable.Range(0, b.Length).Select(i => (ulong?)((Decimal128Array)b.Column("id")).GetValue(i))).ToList();
         Assert.Equal([3UL], ids);
     }
 
@@ -87,7 +87,7 @@ public sealed class ChSourceBehaviorTests
         await _ch.QueryAsync($"INSERT INTO {db}.tk VALUES (1, toDateTime('2024-05-01 09:00:00', 'UTC')), (2, toDateTime('2024-05-01 10:00:00', 'UTC')), (3, toDateTime('2024-05-01 11:00:00', 'UTC'))");
         await using var source = await OpenAsync(db);
         var spec = Spec("tk") with { WatermarkCursor = "ts", WatermarkValue = "2024-05-01 10:00:00+00" };
-        var ids = (await ReadAll(source, spec)).SelectMany(b => Enumerable.Range(0, b.Length).Select(i => ((UInt64Array)b.Column("id")).GetValue(i))).ToList();
+        var ids = (await ReadAll(source, spec)).SelectMany(b => Enumerable.Range(0, b.Length).Select(i => (ulong?)((Decimal128Array)b.Column("id")).GetValue(i))).ToList();
         Assert.Equal([3UL], ids);
     }
 
@@ -99,7 +99,7 @@ public sealed class ChSourceBehaviorTests
         await _ch.QueryAsync($"INSERT INTO {db}.t64 VALUES (1, toDateTime64('2024-05-01 09:00:00', 3, 'UTC')), (2, toDateTime64('2024-05-01 10:00:00', 3, 'UTC')), (3, toDateTime64('2024-05-01 11:00:00', 3, 'UTC')), (4, toDateTime64('2024-05-01 12:00:00', 3, 'UTC'))");
         await using var source = await OpenAsync(db);
         var spec = Spec("t64") with { WatermarkCursor = "ts", WatermarkValue = "2024-05-01 10:00:00+00", WatermarkUpperBound = "2024-05-01 11:00:00+00" };
-        var ids = (await ReadAll(source, spec)).SelectMany(b => Enumerable.Range(0, b.Length).Select(i => ((UInt64Array)b.Column("id")).GetValue(i))).ToList();
+        var ids = (await ReadAll(source, spec)).SelectMany(b => Enumerable.Range(0, b.Length).Select(i => (ulong?)((Decimal128Array)b.Column("id")).GetValue(i))).ToList();
         Assert.Equal([3UL], ids);
     }
 

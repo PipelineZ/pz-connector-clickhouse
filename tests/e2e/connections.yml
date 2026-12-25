@@ -10,6 +10,13 @@ ch:
     orders_in:
       read:
         entity: orders_in
+    wide_in:
+      read:
+        entity: wide_in
+    wide_out:
+      write:
+        entity: wide_out
+        strategy: append
     orders_out:
       write:
         entity: orders_out

@@ -66,7 +66,7 @@ internal static class ChEngineArgs
 
         if (arg.Length >= 2 && arg[0] == '`' && arg[^1] == '`')
         {
-            return arg[1..^1].Replace("``", "`", StringComparison.Ordinal);
+            return ChSql.Unquote(arg);
         }
 
         return arg;

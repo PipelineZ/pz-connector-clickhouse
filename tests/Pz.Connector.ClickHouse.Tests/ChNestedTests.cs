@@ -22,7 +22,8 @@ public sealed class ChNestedTests
         new Field("id", Int64Type.Default, false),
         new Field("tags", TagsType, true),
         new Field("rec", new StructType([new Field("n", Int32Type.Default, true), new Field("s", StringType.Default, true)]), true),
-        new Field("m", new MapType(StringType.Default, Int32Type.Default), true),
+        // Nullable keys are what pz declares, though a key never is null.
+        new Field("m", new MapType(new Field("key", StringType.Default, true), new Field("value", Int32Type.Default, true)), true),
         new Field("pair", new FixedSizeListType(new Field("item", Int32Type.Default, true), 2), true),
     ], null);
 

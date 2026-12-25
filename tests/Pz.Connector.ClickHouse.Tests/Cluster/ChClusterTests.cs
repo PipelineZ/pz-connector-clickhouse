@@ -1,3 +1,5 @@
+using Apache.Arrow;
+using Apache.Arrow.Types;
 using Microsoft.Extensions.Logging.Abstractions;
 using Pz.Connectors.Abstractions;
 using static Pz.Connector.ClickHouse.Tests.ChSinkBehaviorTests;
@@ -65,6 +67,29 @@ public sealed class ChClusterTests
 
         Assert.Equal("2000\tnewer", (await _c.QueryAsync(4, $"SELECT id, name FROM {db}.t FORMAT TSV")).Trim());
         Assert.Equal("0", await CountAsync(2, $"SELECT count() FROM clusterAllReplicas({ClickHouseClusterFixture.Cluster}, system.tables) WHERE database = '{db}' AND name LIKE '%pz%'"));
+    }
+
+    [SkippableTheory]
+    [InlineData("append", "51\t1")]
+    [InlineData("replace", "1\t1")]
+    public async Task Evolve_through_a_distributed_target_reaches_every_replica(string mode, string counts)
+    {
+        var db = await DistributedTargetAsync("ReplicatedMergeTree('/clickhouse/tables/{shard}/{db}/t_local', '{replica}')");
+        await WriteAsync(1, db, Out("t", "append"), Rows(IdName, Enumerable.Range(0, 50).Select(i => ((long)i, (string?)"old")).ToArray()));
+
+        var wider = new Schema([.. IdName.FieldsList, new Field("extra", StringType.Default, true)], null);
+        await using (var sink = await ((ISinkConnector)new ChConnector()).OpenAsync(new ConnectorConfig(_c.ConnectionConfig(1, db)), default))
+        await using (var session = await sink.BeginWriteAsync(Out("t", mode) with { SchemaPolicy = "evolve" }, wider, default))
+        {
+            using var row = new RecordBatch(wider, [new Int64Array.Builder().Append(1000).Build(), new StringArray.Builder().Append("n").Build(), new StringArray.Builder().Append("x").Build()], 1);
+            await session.WriteBatchAsync(row, default);
+            await session.CommitAsync(default);
+        }
+
+        foreach (var node in new[] { 1, 2, 3, 4 })
+        {
+            Assert.Equal(counts, (await _c.QueryAsync(node, $"SELECT count(), count(extra) FROM {db}.t FORMAT TSV")).Trim());
+        }
     }
 
     [SkippableFact]

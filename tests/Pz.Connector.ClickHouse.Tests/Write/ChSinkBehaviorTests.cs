@@ -49,6 +49,54 @@ public sealed class ChSinkBehaviorTests
     internal static OutputSpec Out(string output, string mode, Dictionary<string, object?>? options = null, string[]? keys = null) =>
         new OutputSpec("clickhouse", output, mode, "fail_on_change", options ?? []) { Keys = keys ?? [] };
 
+    private static readonly Schema Wider = Schema(new Field("id", Int64Type.Default, false), new Field("name", StringType.Default, true),
+        new Field("score", Int64Type.Default, false), new Field("tags", new ListType(StringType.Default), true));
+
+    private static RecordBatch WideRow(long id, long score)
+    {
+        var tags = new ListArray.Builder(StringType.Default);
+        tags.Append();
+        ((StringArray.Builder)tags.ValueBuilder).Append("x");
+        return new RecordBatch(Wider, [new Int64Array.Builder().Append(id).Build(), new StringArray.Builder().Append("n").Build(),
+            new Int64Array.Builder().Append(score).Build(), tags.Build()], 1);
+    }
+
+    [SkippableTheory]
+    [InlineData("append", "replacing", "1\ta\t\\N\t[]\n2\tn\t9\t['x']")]
+    [InlineData("replace", "replacing", "2\tn\t9\t['x']")]
+    [InlineData("merge", "replacing", "1\ta\t\\N\t[]\n2\tn\t9\t['x']")]
+    [InlineData("merge", "delete_insert", "1\ta\t\\N\t[]\n2\tn\t9\t['x']")]
+    public async Task Evolve_adds_new_columns_as_nullable_and_keeps_the_rows(string mode, string strategy, string rows)
+    {
+        var db = await _ch.CreateDatabaseAsync();
+        var options = mode == "merge" ? new Dictionary<string, object?> { ["merge_strategy"] = strategy } : null;
+        string[] keys = mode == "merge" ? ["id"] : [];
+        await WriteAsync(_ch, db, Out("t", mode, options, keys), IdName, Rows(IdName, (1, "a")));
+
+        for (var i = 0; i < (mode == "append" ? 1 : 2); i++) // the second time there is nothing left to add
+        {
+            await WriteAsync(_ch, db, Out("t", mode, options, keys) with { SchemaPolicy = "evolve" }, Wider, WideRow(2, 9));
+        }
+
+        Assert.Equal(rows, (await _ch.QueryAsync($"SELECT id, name, score, tags FROM {db}.t {(strategy == "replacing" && mode == "merge" ? "FINAL" : "")} ORDER BY id FORMAT TSV")).Trim());
+        Assert.Equal("Nullable(Int64)\nArray(Nullable(String))",
+            (await _ch.QueryAsync($"SELECT type FROM system.columns WHERE database = '{db}' AND table = 't' AND name IN ('score', 'tags') ORDER BY name FORMAT TabSeparatedRaw")).Trim());
+    }
+
+    [SkippableTheory]
+    [InlineData("fail_on_change", "id Int64, name String", "schema_policy: evolve")]
+    [InlineData("evolve", "name String", "merge key")]
+    [InlineData("evolve", "id Int64, name String, Score Int64", "'Score' but not 'score'")]
+    public async Task Columns_that_cannot_be_added_are_refused_and_the_table_is_left_alone(string policy, string columns, string why)
+    {
+        var db = await _ch.CreateDatabaseAsync();
+        await _ch.QueryAsync($"CREATE TABLE {db}.t ({columns}) ENGINE = MergeTree ORDER BY tuple()");
+        var ex = await Assert.ThrowsAsync<PzConnectorException>(() => WriteAsync(_ch, db,
+            Out("t", "merge", new() { ["merge_strategy"] = "delete_insert" }, ["id"]) with { SchemaPolicy = policy }, Wider, WideRow(2, 9)));
+        Assert.Contains(why, ex.Message);
+        Assert.Equal(columns.Split(',').Length.ToString(), (await _ch.QueryAsync($"SELECT count() FROM system.columns WHERE database = '{db}'")).Trim());
+    }
+
     /// <summary><c>+00:00</c> is what pz itself sends; ClickHouse has no zone of that name.</summary>
     [SkippableTheory]
     [InlineData("UTC")]

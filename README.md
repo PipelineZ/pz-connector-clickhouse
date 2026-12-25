@@ -164,8 +164,19 @@ ClickHouse has none across statements.
 | dictionary, union, duration, interval, null, time32, time64 | refused (PZCH0303) |
 
 Nullability is kept except where ClickHouse forbids it (map keys, and the containers themselves, see
-below). Every write column must exist on an existing target (PZCH0304; names compare case-sensitively).
+below). Every write column must exist on an existing target (PZCH0304; names compare case-sensitively),
+unless the output says `schema_policy: evolve` (below).
 The names `_pz_seq` and `_pz_version` are reserved (PZCH0308).
+
+### Schema evolution
+
+With `schema_policy: evolve`, a write column that an existing target lacks is added at commit, as
+`Nullable` where its type allows, so rows already there read as NULL (or empty, for lists, maps and
+structs). Nothing else changes: a column's type is never altered and no column is dropped. A missing merge
+key, and a column that differs from an existing one only by case, are refused before anything is added.
+Through a `Distributed` target the column is added to its local table and to the `Distributed` table.
+With `replace` the column arrives together with the new rows. With `append` and `merge` it is added first,
+so a commit that fails after that leaves an empty column, which the retry then fills.
 
 ### Caveats
 
@@ -243,7 +254,7 @@ which may quote part of the statement, for example a syntax error in a `query:` 
 | PZCH0301 | Unsupported `strategy`, or `merge_strategy` set outside `strategy: merge`. |
 | PZCH0302 | `merge_strategy: replacing` against an existing table that is not a `ReplacingMergeTree` family engine. |
 | PZCH0303 | An Arrow type that cannot be written (dictionary, union, duration, interval, null, time). |
-| PZCH0304 | A write column is missing on the existing target. |
+| PZCH0304 | A write column is missing on the existing target, and `schema_policy: evolve` is not set or cannot add it. |
 | PZCH0305 | A commit statement failed. |
 | PZCH0306 | The database engine has no `EXCHANGE TABLES`, so `replace` cannot run. |
 | PZCH0307 | Invalid write option (unknown key, bad `merge_strategy` or `order_by`). |

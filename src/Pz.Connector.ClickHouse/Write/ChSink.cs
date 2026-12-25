@@ -37,11 +37,6 @@ internal sealed class ChSink(ChHttpClient client, TimeProvider time, ILogger log
             throw Refuse(ChCodes.Write_BadWriteMode, $"{context}: strategy '{spec.Mode}' is not supported; use append, replace or merge");
         }
 
-        if (string.Equals(spec.SchemaPolicy, "evolve", StringComparison.Ordinal))
-        {
-            throw Refuse(ChCodes.Write_BadOutputOption, $"{context}: schema evolution is not supported; use 'fail_on_change' and ALTER the target by hand");
-        }
-
         var names = schema.FieldsList.Select(f => f.Name).ToList();
         var reserved = names.Where(n => string.Equals(n, ChDdl.SequenceColumn, StringComparison.OrdinalIgnoreCase)
             || string.Equals(n, ChDdl.VersionColumn, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -98,14 +93,14 @@ internal sealed class ChSink(ChHttpClient client, TimeProvider time, ILogger log
             : null;
         var target = new ChWriteTarget(output.Target, existing, local, ddl);
 
+        IReadOnlyList<(string Name, string Type)> added = [];
         if (existing is not null)
         {
-            var present = new HashSet<string>(existing.Columns.Select(c => c.Name), StringComparer.Ordinal);
-            var absent = names.Where(n => !present.Contains(n)).ToList();
+            var absent = new[] { existing, local }.OfType<ChTableInfo>()
+                .SelectMany(t => names.Except(t.Columns.Select(c => c.Name), StringComparer.Ordinal)).ToHashSet(StringComparer.Ordinal);
             if (absent.Count > 0)
             {
-                throw Refuse(ChCodes.Write_TargetColumnMissing,
-                    $"{context}: {output.Target.Display} has no column {string.Join(", ", absent.Select(a => $"'{a}'"))} -- add it (ALTER TABLE ... ADD COLUMN), or drop the table and let the sink recreate it");
+                added = Addable(spec, target, schema, absent, context);
             }
 
             if (spec.Mode == "replace" && target.Effective is { SupportsExchange: false } noExchange)
@@ -127,7 +122,7 @@ internal sealed class ChSink(ChHttpClient client, TimeProvider time, ILogger log
         await client.ExecuteAsync(ChDdl.CreateStaging(staging, ddl, stagingColumns, tag), $"{context}: creating the staging table",
             ChCodes.Write_CommitFailed, ct).ConfigureAwait(false);
 
-        return new ChWriteSession(client, time, logger, spec, output, target, staging, tag, names, targetColumns, merge, context);
+        return new ChWriteSession(client, time, logger, spec, output, target, staging, tag, names, targetColumns, merge, context, added);
     }
 
     public ValueTask DisposeAsync()
@@ -135,6 +130,43 @@ internal sealed class ChSink(ChHttpClient client, TimeProvider time, ILogger log
         client.Dispose();
         _gate.Dispose();
         return ValueTask.CompletedTask;
+    }
+
+    /// <summary>The columns the commit adds under <c>schema_policy: evolve</c>, or a refusal. A new column is
+    /// nullable where its type allows, because the rows already there have no value for it.</summary>
+    private List<(string Name, string Type)> Addable(
+        OutputSpec spec, ChWriteTarget target, Schema schema, HashSet<string> absent, string context)
+    {
+        var list = string.Join(", ", absent.Select(a => $"'{a}'"));
+        if (!string.Equals(spec.SchemaPolicy, "evolve", StringComparison.Ordinal))
+        {
+            throw Refuse(ChCodes.Write_TargetColumnMissing,
+                $"{context}: {target.Target.Display} has no column {list} -- set schema_policy: evolve to have it added, add it by hand (ALTER TABLE ... ADD COLUMN), or drop the table and let the sink recreate it");
+        }
+
+        if (target.Existing!.IsDistributed && target.Local is null)
+        {
+            throw Refuse(ChCodes.Write_TargetColumnMissing,
+                $"{context}: {target.Target.Display} has no column {list}, and the local table it spreads over is not visible here, so it cannot be added");
+        }
+
+        if (spec.Keys.FirstOrDefault(absent.Contains) is { } key)
+        {
+            throw Refuse(ChCodes.Write_MergeKeys,
+                $"{context}: {target.Target.Display} has no column '{key}', which is a merge key; its existing rows would have no key to match, so add and fill it by hand");
+        }
+
+        foreach (var name in absent)
+        {
+            if (target.Effective!.Columns.FirstOrDefault(c => c.Name != name && string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) is { } twin)
+            {
+                throw Refuse(ChCodes.Write_TargetColumnMissing,
+                    $"{context}: {target.Target.Display} has '{twin.Name}' but not '{name}'; ClickHouse tells them apart, so rename the pipeline's column rather than have a second one added");
+            }
+        }
+
+        return [.. schema.FieldsList.Where(f => absent.Contains(f.Name))
+            .Select(f => (f.Name, ChTypes.ToDdl(new Field(f.Name, f.DataType, nullable: true), forceNotNull: false, out _)!))];
     }
 
     /// <summary>Replacing (default): the effective table must be a ReplacingMergeTree; a version column

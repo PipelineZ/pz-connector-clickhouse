@@ -89,23 +89,27 @@ without an offset is read as UTC.
 
 ### Type mapping, ClickHouse to Arrow
 
+pz loads a fixed set of types, so the server converts every other one to the nearest that keeps the value.
+A `query:` read is wrapped in a `SELECT` for this when it returns such a column.
+
 | ClickHouse | Arrow |
 |---|---|
 | `Bool` | boolean |
-| `(U)Int8/16/32/64` | (u)int8/16/32/64 |
-| `Float32/64` | float / double |
+| `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16` | int32 |
+| `Int64`, `UInt32` | int64 |
+| `UInt64` | decimal128(20, 0), because hashes and ids use values an int64 cannot hold |
+| `Float32`, `BFloat16`, `Float64` | double |
 | `Decimal(p, s)` up to precision 38 | decimal128(p, s) |
-| `Decimal(p, s)` above precision 38 | decimal256(p, s) |
+| `Decimal(p, s)` above precision 38 | utf8 |
 | `String` | utf8 |
-| `FixedString(n)` | fixed_size_binary(n) |
-| `Date`, `Date32` | date32 (read through `toDate32`) |
-| `DateTime[('tz')]` | timestamp(s), with the column timezone or the server timezone |
-| `DateTime64(p[, 'tz'])` | timestamp(unit for p), with the column timezone or the server timezone |
+| `FixedString(n)` | utf8, without the trailing zero bytes |
+| `Date`, `Date32` | date32 |
+| `DateTime[('tz')]`, `DateTime64(p[, 'tz'])` | timestamp in microseconds; digits past the sixth are cut off |
 | `Nullable(T)` | T, nullable |
 | `LowCardinality(T)` | T (no dictionary) |
 | `Enum8/16`, `UUID`, `IPv4`, `IPv6`, `JSON`, `Dynamic`, `Variant`, `Object` | utf8 (`toString`) |
 | `(U)Int128`, `(U)Int256` | utf8 (`toString`) |
-| `Array(T)`, `Tuple(...)`, `Map(K, V)` | list, struct, map, nesting freely, with `Nullable` and `LowCardinality` inside (utf8 in ClickHouse's text form when an element needs a cast, such as `Array(Date)` or a `UUID` inside a tuple); an unnamed `Tuple(Int32, String)` becomes a struct with fields `1`, `2` |
+| `Array(T)`, `Tuple(...)`, `Map(K, V)` | list, struct, map, nesting freely, with the numbers and `DateTime64` inside converted as above (utf8 in ClickHouse's text form when an element is a `Date`, a `DateTime` or a type that is read as text, such as `Array(Date)` or a `UUID` inside a tuple); an unnamed `Tuple(Int32, String)` becomes a struct with fields `1`, `2` |
 | `Interval*`, `Time`, `Time64`, `AggregateFunction`, `SimpleAggregateFunction`, `Nothing` | refused, naming the column (PZCH0204) |
 
 ## Writing

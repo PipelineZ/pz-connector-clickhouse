@@ -21,7 +21,7 @@ public sealed class ChReadPlanTests
     [Fact]
     public void Plain_columns_read_star()
     {
-        var plan = ChReadPlan.Build(Table, Spec(), ReadHints.None, Cols(("id", "UInt64"), ("s", "String")), false, false, ChRedactor.None);
+        var plan = ChReadPlan.Build(Table, Spec(), ReadHints.None, Cols(("id", "Int64"), ("s", "String")), false, false, ChRedactor.None);
         Assert.Equal("SELECT * FROM `db`.`events`", plan.Sql);
         Assert.Empty(plan.Parameters);
     }
@@ -29,22 +29,22 @@ public sealed class ChReadPlanTests
     [Fact]
     public void A_cast_column_makes_the_projection_explicit_and_keeps_names()
     {
-        var plan = ChReadPlan.Build(Table, Spec(), ReadHints.None, Cols(("id", "UInt64"), ("d", "Date"), ("e", "Enum8('a' = 1)")), false, false, ChRedactor.None);
-        Assert.Equal("SELECT `id`, toDate32(`d`) AS `d`, toString(`e`) AS `e` FROM `db`.`events`", plan.Sql);
+        var plan = ChReadPlan.Build(Table, Spec(), ReadHints.None, Cols(("id", "Int64"), ("d", "Date"), ("e", "Enum8('a' = 1)")), false, false, ChRedactor.None);
+        Assert.Equal("SELECT `id`, CAST(`d` AS Date32) AS `d`, toString(`e`) AS `e` FROM `db`.`events`", plan.Sql);
     }
 
     [Fact]
     public void Hinted_columns_prune_in_hint_order_matching_case_insensitively()
     {
         var hints = new ReadHints(["S", "id"], null, null);
-        var plan = ChReadPlan.Build(Table, Spec(), hints, Cols(("id", "UInt64"), ("s", "String"), ("x", "String")), false, false, ChRedactor.None);
+        var plan = ChReadPlan.Build(Table, Spec(), hints, Cols(("id", "Int64"), ("s", "String"), ("x", "String")), false, false, ChRedactor.None);
         Assert.Equal("SELECT `s`, `id` FROM `db`.`events`", plan.Sql);
     }
 
     [Fact]
     public void A_hint_naming_an_unknown_column_prunes_nothing()
     {
-        var plan = ChReadPlan.Build(Table, Spec(), new ReadHints(["nope"], null, null), Cols(("id", "UInt64")), false, false, ChRedactor.None);
+        var plan = ChReadPlan.Build(Table, Spec(), new ReadHints(["nope"], null, null), Cols(("id", "Int64")), false, false, ChRedactor.None);
         Assert.Equal("SELECT * FROM `db`.`events`", plan.Sql);
     }
 
@@ -68,7 +68,7 @@ public sealed class ChReadPlanTests
     {
         var spec = Spec() with { WatermarkCursor = "ts", WatermarkValue = "2024-05-01 10:00:00+00", WatermarkUpperBound = "2024-05-02 00:00:00", WatermarkLowerInclusive = true };
         var plan = ChReadPlan.Build(Table, spec, new ReadHints(null, "x > 1", null), Cols(("ts", "Nullable(DateTime)"), ("x", "Int32")), true, false, ChRedactor.None);
-        Assert.Equal("SELECT toDateTime64(`ts`, 0) AS `ts`, `x` FROM `db`.`events` WHERE (x > 1) AND (`ts` >= fromUnixTimestamp64Micro({pz_lower:Int64}, 'UTC')) AND (`ts` <= fromUnixTimestamp64Micro({pz_upper:Int64}, 'UTC'))", plan.Sql);
+        Assert.Equal("SELECT CAST(`ts` AS Nullable(DateTime64(6))) AS `ts`, `x` FROM `db`.`events` WHERE (x > 1) AND (`ts` >= fromUnixTimestamp64Micro({pz_lower:Int64}, 'UTC')) AND (`ts` <= fromUnixTimestamp64Micro({pz_upper:Int64}, 'UTC'))", plan.Sql);
         Assert.Equal("1714557600000000", plan.Parameters["pz_lower"]);
         Assert.Equal("1714608000000000", plan.Parameters["pz_upper"]);
     }
@@ -95,7 +95,7 @@ public sealed class ChReadPlanTests
     public void Exclusive_lower_bound_uses_gt()
     {
         var spec = Spec() with { WatermarkCursor = "id", WatermarkValue = "3" };
-        Assert.Contains("(`id` > {pz_lower:UInt64})", ChReadPlan.Build(Table, spec, ReadHints.None, Cols(("id", "UInt64")), false, false, ChRedactor.None).Sql, StringComparison.Ordinal);
+        Assert.Contains("(`id` > {pz_lower:Int64})", ChReadPlan.Build(Table, spec, ReadHints.None, Cols(("id", "Int64")), false, false, ChRedactor.None).Sql, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -110,13 +110,13 @@ public sealed class ChReadPlanTests
     public void Missing_cursor_is_0202()
     {
         var spec = Spec() with { WatermarkCursor = "nope", WatermarkValue = "1" };
-        Assert.Contains("PZCH0202", Assert.Throws<PzConnectorException>(() => ChReadPlan.Build(Table, spec, ReadHints.None, Cols(("id", "UInt64")), false, false, ChRedactor.None)).Message);
+        Assert.Contains("PZCH0202", Assert.Throws<PzConnectorException>(() => ChReadPlan.Build(Table, spec, ReadHints.None, Cols(("id", "Int64")), false, false, ChRedactor.None)).Message);
     }
 
     [Fact]
     public void Limit_zero_probe_replaces_any_limit()
     {
-        var plan = ChReadPlan.Build(Table, Spec(), new ReadHints(null, null, 10), Cols(("id", "UInt64")), false, limitZero: true, ChRedactor.None);
+        var plan = ChReadPlan.Build(Table, Spec(), new ReadHints(null, null, 10), Cols(("id", "Int64")), false, limitZero: true, ChRedactor.None);
         Assert.Equal("SELECT * FROM `db`.`events` LIMIT 0", plan.Sql);
     }
 
@@ -124,11 +124,11 @@ public sealed class ChReadPlanTests
     public void Query_mode_is_verbatim_unless_a_cast_is_needed()
     {
         var q = new ChReadConfig(null, "select * from t;", new Dictionary<string, string>());
-        Assert.Equal("select * from t;", ChReadPlan.Build(q, Spec(), new ReadHints(["id"], "id > 1", 5), Cols(("id", "UInt64")), true, false, ChRedactor.None).Sql);
-        Assert.Equal("SELECT toDate32(`d`) AS `d` FROM (select * from t) AS pz_query",
+        Assert.Equal("select * from t;", ChReadPlan.Build(q, Spec(), new ReadHints(["id"], "id > 1", 5), Cols(("id", "Int64")), true, false, ChRedactor.None).Sql);
+        Assert.Equal("SELECT CAST(`d` AS Date32) AS `d` FROM (select * from t) AS pz_query",
             ChReadPlan.Build(q, Spec(), ReadHints.None, Cols(("d", "Date")), false, false, ChRedactor.None).Sql);
         Assert.Equal("SELECT * FROM (select * from t) AS pz_query LIMIT 0",
-            ChReadPlan.Build(q, Spec(), ReadHints.None, Cols(("id", "UInt64")), false, limitZero: true, ChRedactor.None).Sql);
+            ChReadPlan.Build(q, Spec(), ReadHints.None, Cols(("id", "Int64")), false, limitZero: true, ChRedactor.None).Sql);
     }
 
     [Fact]
@@ -165,8 +165,8 @@ public sealed class ChReadPlanTests
     [Fact]
     public void Query_mode_applies_watermark_bounds_as_typed_parameters()
     {
-        var plan = ChReadPlan.Build(Q, Bounded(), ReadHints.None, Cols(("id", "UInt64")), false, false, ChRedactor.None);
-        Assert.Equal("SELECT * FROM (select * from t) AS pz_query WHERE (`id` > {pz_lower:UInt64}) AND (`id` <= {pz_upper:UInt64})", plan.Sql);
+        var plan = ChReadPlan.Build(Q, Bounded(), ReadHints.None, Cols(("id", "Int64")), false, false, ChRedactor.None);
+        Assert.Equal("SELECT * FROM (select * from t) AS pz_query WHERE (`id` > {pz_lower:Int64}) AND (`id` <= {pz_upper:Int64})", plan.Sql);
         Assert.Equal("3", plan.Parameters["pz_lower"]);
         Assert.Equal("9", plan.Parameters["pz_upper"]);
     }
@@ -174,21 +174,21 @@ public sealed class ChReadPlanTests
     [Fact]
     public void Query_mode_bounds_combine_with_a_cast_projection()
     {
-        var plan = ChReadPlan.Build(Q, Bounded(), ReadHints.None, Cols(("id", "UInt64"), ("d", "Date")), false, false, ChRedactor.None);
-        Assert.Equal("SELECT `id`, toDate32(`d`) AS `d` FROM (select * from t) AS pz_query WHERE (`id` > {pz_lower:UInt64}) AND (`id` <= {pz_upper:UInt64})", plan.Sql);
+        var plan = ChReadPlan.Build(Q, Bounded(), ReadHints.None, Cols(("id", "Int64"), ("d", "Date")), false, false, ChRedactor.None);
+        Assert.Equal("SELECT `id`, CAST(`d` AS Date32) AS `d` FROM (select * from t) AS pz_query WHERE (`id` > {pz_lower:Int64}) AND (`id` <= {pz_upper:Int64})", plan.Sql);
     }
 
     [Fact]
     public void Query_mode_bounds_never_admit_engine_hints()
     {
-        var plan = ChReadPlan.Build(Q, Bounded(), new ReadHints(["id"], "id > 1", 5), Cols(("id", "UInt64"), ("x", "String")), true, false, ChRedactor.None);
-        Assert.Equal("SELECT * FROM (select * from t) AS pz_query WHERE (`id` > {pz_lower:UInt64}) AND (`id` <= {pz_upper:UInt64})", plan.Sql);
+        var plan = ChReadPlan.Build(Q, Bounded(), new ReadHints(["id"], "id > 1", 5), Cols(("id", "Int64"), ("x", "String")), true, false, ChRedactor.None);
+        Assert.Equal("SELECT * FROM (select * from t) AS pz_query WHERE (`id` > {pz_lower:Int64}) AND (`id` <= {pz_upper:Int64})", plan.Sql);
     }
 
     [Fact]
     public void Query_mode_limit_zero_probe_keeps_bounds()
     {
-        var plan = ChReadPlan.Build(Q, Bounded(), ReadHints.None, Cols(("id", "UInt64")), false, limitZero: true, ChRedactor.None);
-        Assert.EndsWith(" AND (`id` <= {pz_upper:UInt64}) LIMIT 0", plan.Sql, StringComparison.Ordinal);
+        var plan = ChReadPlan.Build(Q, Bounded(), ReadHints.None, Cols(("id", "Int64")), false, limitZero: true, ChRedactor.None);
+        Assert.EndsWith(" AND (`id` <= {pz_upper:Int64}) LIMIT 0", plan.Sql, StringComparison.Ordinal);
     }
 }

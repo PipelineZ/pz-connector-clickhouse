@@ -49,13 +49,16 @@ public sealed class ChSinkBehaviorTests
     internal static OutputSpec Out(string output, string mode, Dictionary<string, object?>? options = null, string[]? keys = null) =>
         new OutputSpec("clickhouse", output, mode, "fail_on_change", options ?? []) { Keys = keys ?? [] };
 
-    [SkippableFact]
-    public async Task Append_creates_the_target_from_the_write_schema()
+    /// <summary><c>+00:00</c> is what pz itself sends; ClickHouse has no zone of that name.</summary>
+    [SkippableTheory]
+    [InlineData("UTC")]
+    [InlineData("+00:00")]
+    public async Task Append_creates_the_target_from_the_write_schema(string zone)
     {
         var db = await _ch.CreateDatabaseAsync();
         var schema = Schema(new Field("id", Int64Type.Default, false), new Field("name", StringType.Default, true),
-            new Field("ts", new TimestampType(TimeUnit.Microsecond, "UTC"), true));
-        var ts = new TimestampArray.Builder(new TimestampType(TimeUnit.Microsecond, "UTC")).Append(DateTimeOffset.Parse("2024-01-02T03:04:05.123456Z")).Build();
+            new Field("ts", new TimestampType(TimeUnit.Microsecond, zone), true));
+        var ts = new TimestampArray.Builder(new TimestampType(TimeUnit.Microsecond, zone)).Append(DateTimeOffset.Parse("2024-01-02T03:04:05.123456Z")).Build();
         var batch = new RecordBatch(schema, [new Int64Array.Builder().Append(1).Build(), new StringArray.Builder().AppendNull().Build(), ts], 1);
         await WriteAsync(_ch, db, Out("t", "append"), schema, batch);
 

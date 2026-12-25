@@ -24,6 +24,9 @@ public sealed class ChTypesWriteTests
         Assert.Equal("Date32", Ddl(Date32Type.Default));
         Assert.Equal("Date32", Ddl(Date64Type.Default));
         Assert.Equal("DateTime64(6, 'UTC')", Ddl(new TimestampType(TimeUnit.Microsecond, "UTC")));
+        Assert.Equal("DateTime64(6, 'UTC')", Ddl(new TimestampType(TimeUnit.Microsecond, "+00:00")));
+        Assert.Equal("DateTime64(6, 'UTC')", Ddl(new TimestampType(TimeUnit.Microsecond, "-05:00")));
+        Assert.Equal("DateTime64(6, 'Asia/Tokyo')", Ddl(new TimestampType(TimeUnit.Microsecond, "Asia/Tokyo")));
         Assert.Equal("DateTime64(9)", Ddl(new TimestampType(TimeUnit.Nanosecond, (string?)null)));
         Assert.Equal("DateTime64(0)", Ddl(new TimestampType(TimeUnit.Second, (string?)null)));
     }

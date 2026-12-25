@@ -32,6 +32,19 @@ public sealed class ChSqlTests
         Assert.Equal("`db`.`order`", new ChTableRef("db", "order").Quoted);
     }
 
+    [Theory]
+    [InlineData(@"a\", @"`a\\`")]
+    [InlineData(@"a\`b", @"`a\\``b`")]
+    [InlineData("a``", "`a`````")]
+    public void Quote_leaves_no_way_out_of_the_quotes(string name, string quoted)
+    {
+        Assert.Equal(quoted, ChSql.Quote(name));
+        Assert.Equal(name, ChSql.Unquote(quoted));
+    }
+
+    [Fact]
+    public void Unquote_reads_the_escapes_the_server_prints() => Assert.Equal("a`b\\c\nd", ChSql.Unquote(@"`a\`b\\c\nd`"));
+
     [Fact]
     public void Literal_escapes_backslash_and_quote() =>
         Assert.Equal(@"'it\'s a \\ path'", ChSql.Literal(@"it's a \ path"));

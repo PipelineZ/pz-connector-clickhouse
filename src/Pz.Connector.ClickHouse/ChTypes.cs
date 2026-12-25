@@ -91,7 +91,7 @@ internal static partial class ChTypes
             case TimestampType ts:
             {
                 var precision = ts.Unit switch { TimeUnit.Second => 0, TimeUnit.Millisecond => 3, TimeUnit.Microsecond => 6, _ => 9 };
-                return string.IsNullOrEmpty(ts.Timezone) ? $"DateTime64({precision})" : $"DateTime64({precision}, {ChSql.Literal(ts.Timezone)})";
+                return string.IsNullOrEmpty(ts.Timezone) ? $"DateTime64({precision})" : $"DateTime64({precision}, {ChSql.Literal(Zone(ts.Timezone))})";
             }
             case ListType l:
                 return Child(l.ValueField, out error) is { } item ? $"Array({item})" : null;
@@ -129,6 +129,11 @@ internal static partial class ChTypes
                 return null;
         }
     }
+
+    /// <summary>ClickHouse knows zones by name only, and pz labels its timestamps <c>+00:00</c>. The zone is
+    /// just how a column is displayed: an Arrow timestamp with any zone counts from the UTC epoch, so an
+    /// offset becomes UTC without moving the instant.</summary>
+    public static string Zone(string zone) => zone[0] is '+' or '-' || zone == "Z" ? "UTC" : zone;
 
     private static string? Child(Field f, out string? error)
     {
@@ -469,7 +474,7 @@ internal static partial class ChTypes
         {
             var start = _i;
             SkipQuoted('`');
-            return s[(start + 1)..(_i - 1)].Replace("``", "`", StringComparison.Ordinal);
+            return ChSql.Unquote(s[start.._i]);
         }
 
         private string? ReadIdent()

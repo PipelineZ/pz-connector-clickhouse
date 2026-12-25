@@ -48,7 +48,7 @@ public sealed class ChLoadableTypeTests
         return only;
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Every_readable_type_arrives_as_one_pz_can_load()
     {
         string[] values =
@@ -71,7 +71,22 @@ public sealed class ChLoadableTypeTests
         Assert.Empty(wrong);
     }
 
-    [Fact]
+    /// <summary>The server prints these names escaped, and the cast has to quote them again: getting either
+    /// side wrong lets a name end its quotes and be read as SQL.</summary>
+    [SkippableFact]
+    public async Task Field_and_column_names_with_quotes_and_backslashes_stay_names()
+    {
+        string[] names = ["a`b", @"a\", @"a\`b", @"x` UInt8), 1) AS y, (SELECT 1 --"];
+        var fields = string.Join(", ", names.Select(n => $"{ChSql.Quote(n)} UInt8"));
+        var batch = await ReadAsync($"SELECT CAST((1, 2, 3, 4) AS Tuple({fields})) AS t, toUInt8(5) AS {ChSql.Quote(@"c`\")}");
+
+        Assert.Equal(["t", @"c`\"], batch.Schema.FieldsList.Select(f => f.Name));
+        var row = (StructArray)batch.Column(0);
+        Assert.Equal(names, ((StructType)row.Data.DataType).Fields.Select(f => f.Name));
+        Assert.Equal([1, 2, 3, 4], row.Fields.Select(f => ((Int32Array)f).GetValue(0)!.Value));
+    }
+
+    [SkippableFact]
     public async Task Converted_values_are_the_same_values()
     {
         var batch = await ReadAsync("""

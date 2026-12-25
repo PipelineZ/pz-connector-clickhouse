@@ -158,7 +158,7 @@ ClickHouse has none across statements.
 | utf8, large utf8, binary, large binary | `String` |
 | fixed_size_binary(n) | `FixedString(n)` |
 | date32, date64 | `Date32` |
-| timestamp(unit, tz) | `DateTime64(0/3/6/9, 'tz')`; without a timezone, `DateTime64(p)` in the server timezone |
+| timestamp(unit, tz) | `DateTime64(0/3/6/9, 'tz')`, in `UTC` when the zone is an offset such as pz's own `+00:00`; without a timezone, `DateTime64(p)` in the server timezone |
 | list, fixed-size list, struct, map | `Array(T)`, `Array(T)`, `Tuple(name T, ...)`, `Map(K, V)` |
 | nullable field | `Nullable(T)` |
 | dictionary, union, duration, interval, null, time32, time64 | refused (PZCH0303) |

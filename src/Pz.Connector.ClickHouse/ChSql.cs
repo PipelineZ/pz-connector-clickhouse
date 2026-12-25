@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Pz.Connector.ClickHouse;
 
 /// <summary>A table named the way ClickHouse names it: <c>table</c> (in the connection's database) or
@@ -36,7 +38,37 @@ internal readonly record struct ChTableRef(string Database, string Table)
 
 internal static class ChSql
 {
-    public static string Quote(string identifier) => $"`{identifier.Replace("`", "``", StringComparison.Ordinal)}`";
+    /// <summary>ClickHouse reads backslash escapes inside backquotes, so a backslash needs escaping as much as
+    /// a backtick does: a name ending in one would otherwise swallow the closing quote.</summary>
+    public static string Quote(string identifier) =>
+        $"`{identifier.Replace(@"\", @"\\", StringComparison.Ordinal).Replace("`", "``", StringComparison.Ordinal)}`";
+
+    /// <summary>The name inside a backquoted identifier. ClickHouse prints special characters with a
+    /// backslash (<c>\`</c>, <c>\\</c>, <c>\n</c>) and accepts a doubled backtick as well.</summary>
+    public static string Unquote(string quoted)
+    {
+        var name = new StringBuilder(quoted.Length);
+        for (var i = 1; i < quoted.Length - 1; i++)
+        {
+            var c = quoted[i];
+            if (c == '\\' && i + 1 < quoted.Length - 1)
+            {
+                c = quoted[++i] switch
+                {
+                    'b' => '\b', 'f' => '\f', 'n' => '\n', 'r' => '\r', 't' => '\t', '0' => '\0', 'a' => '\a', 'v' => '\v',
+                    var other => other,
+                };
+            }
+            else if (c == '`')
+            {
+                i++; // the first of a doubled backtick
+            }
+
+            name.Append(c);
+        }
+
+        return name.ToString();
+    }
 
     public static string Literal(string value) =>
         $"'{value.Replace(@"\", @"\\", StringComparison.Ordinal).Replace("'", @"\'", StringComparison.Ordinal)}'";

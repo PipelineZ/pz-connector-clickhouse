@@ -105,8 +105,8 @@ jobs:
           ch "CREATE TABLE pz_e2e.orders_in (id Int64, name String) ENGINE = MergeTree ORDER BY id"
           ch "INSERT INTO pz_e2e.orders_in VALUES (1,'ann'),(2,'bob'),(3,'cy')"
           # One column of every kind pz has no type of its own for: a single one it cannot load fails the read.
-          ch "CREATE TABLE pz_e2e.wide_in (id UInt64, u8 UInt8, u32 UInt32, i16 Int16, f Float32, dt DateTime, ms DateTime64(3), ns DateTime64(9), d Date, big Decimal(76, 2), fx FixedString(4), tags Array(UInt8), m Map(String, UInt64), t Tuple(a Int8, b String)) ENGINE = MergeTree ORDER BY id"
-          ch "INSERT INTO pz_e2e.wide_in VALUES (18446744073709551615, 255, 4294967295, -1, 0.5, 1700000000, 1700000000.123, 1700000000.123456789, '2024-01-02', 1, 'ab', [1,255], {'k':1}, (1,'x'))"
+          ch "CREATE TABLE pz_e2e.wide_in (id UInt64, u8 UInt8, u32 UInt32, i16 Int16, f Float32, dt DateTime, ms DateTime64(3), ns DateTime64(9), d Date, big Decimal(76, 2), fx FixedString(4), tags Array(UInt8), times Array(DateTime64(3)), m Map(String, UInt64), t Tuple(a Int8, b String)) ENGINE = MergeTree ORDER BY id"
+          ch "INSERT INTO pz_e2e.wide_in VALUES (18446744073709551615, 255, 4294967295, -1, 0.5, 1700000000, 1700000000.123, 1700000000.123456789, '2024-01-02', 1, 'ab', [1,255], [1700000000], {'k':1}, (1,'x'))"
           cd tests/e2e
           sed -i "s/0.0.0-PLACEHOLDER/${PKG_VERSION}/" project.yml
           pz restore --feeds "${GITHUB_WORKSPACE}/packages"
@@ -115,7 +115,7 @@ jobs:
           pz validate
           pz run --all
           test "$(ch 'SELECT count() FROM pz_e2e.orders_out')" -eq 3
-          test "$(ch 'SELECT id, u32, tags[2] FROM pz_e2e.wide_out FORMAT CSV')" = '18446744073709551615,4294967295,255'
+          test "$(ch 'SELECT id, u32, tags[2], toUnixTimestamp(dt), toUnixTimestamp64Micro(ns), toUnixTimestamp(times[1]) FROM pz_e2e.wide_out FORMAT CSV')" = '18446744073709551615,4294967295,255,1700000000,1700000000123456,1700000000'
           # Append is at-least-once: a second run lands the three again; merge stays at one row per key.
           pz run --all
           test "$(ch 'SELECT count() FROM pz_e2e.orders_out')" -eq 6
